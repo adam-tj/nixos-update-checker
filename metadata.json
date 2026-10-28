@@ -2,8 +2,8 @@
   "uuid": "nixos-update-checker@adam-tj.github.com",
   "name": "NixOS Update Checker",
   "description": "Shows whether your NixOS system is behind the latest channel revision.",
-  "version": 2,
-  "version-name": "0.1.1",
+  "version": 3,
+  "version-name": "0.1.2",
   "shell-version": [
     "50"
   ],

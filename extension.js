@@ -40,6 +40,10 @@ const GIT_TIMEOUT_SECONDS = 20;
 
 const ICON_NAMES = ['current', 'outdated', 'unknown', 'checking', 'reboot'];
 
+// '#ff5555', '#f55', or the 'rgb(255,85,85)' / 'rgba(...)' form the colour
+// picker stores. Nothing else gets near an SVG file.
+const SAFE_COLOR = /^(#[0-9a-f]{3,8}|rgba?\(\s*[\d.]+%?\s*,\s*[\d.]+%?\s*,\s*[\d.]+%?\s*(,\s*[\d.]+\s*)?\))$/i;
+
 // Run a command and return trimmed stdout.
 function run(argv) {
     return new Promise((resolve, reject) => {
@@ -214,6 +218,7 @@ class Indicator extends PanelMenu.Button {
         this._held = [];              // notifications waiting for quiet time to end
         this._overall = 'checking';
 
+        this._tinted = new Map();     // cache of coloured icon variants
         this._icons = {};
         for (const n of ICON_NAMES) {
             this._icons[n] = Gio.FileIcon.new(
@@ -1044,7 +1049,43 @@ class Indicator extends PanelMenu.Button {
             color = this._settings.get_string('color-inputs');
         else if (this._overall === 'reboot')
             color = this._settings.get_string('color-reboot');
-        this._icon.style = color ? `color: ${color};` : null;
+
+        const name = this._overall === 'inputs' ? 'outdated' : this._overall;
+        if (this._icons[name])
+            this._icon.gicon = this._iconFor(name, color);
+    }
+
+    /**
+     * The icons are drawn with strokes, and GNOME's symbolic recolouring only
+     * replaces fills, so a CSS `color:` never reached them. Instead, write the
+     * colour into a copy of the SVG and load that. Copies are named without
+     * "-symbolic" so the shell renders them exactly as written.
+     */
+    _iconFor(name, color) {
+        if (!color || !SAFE_COLOR.test(color.trim()))
+            return this._icons[name];
+
+        const tag = color.trim().toLowerCase().replace(/[^0-9a-z]/g, '');
+        const path = GLib.build_filenamev([GLib.get_user_cache_dir(),
+            'nixos-update-checker', 'icons', `${name}-${tag}.svg`]);
+
+        if (!this._tinted.has(path)) {
+            try {
+                if (!GLib.file_test(path, GLib.FileTest.EXISTS)) {
+                    const [, bytes] = GLib.file_get_contents(
+                        `${this._ext.path}/icons/${name}-symbolic.svg`);
+                    const svg = new TextDecoder().decode(bytes)
+                        .replaceAll('#bebebe', color.trim());
+                    GLib.mkdir_with_parents(GLib.path_get_dirname(path), 0o700);
+                    GLib.file_set_contents(path, new TextEncoder().encode(svg));
+                }
+                this._tinted.set(path, Gio.FileIcon.new(Gio.File.new_for_path(path)));
+            } catch (e) {
+                console.warn(`nixos-update-checker: could not colour icon: ${e}`);
+                return this._icons[name];
+            }
+        }
+        return this._tinted.get(path);
     }
 
     _applyVisibility() {

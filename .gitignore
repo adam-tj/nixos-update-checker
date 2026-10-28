@@ -3,3 +3,4 @@ schemas/gschemas.compiled
 
 # Release artifacts
 *.zip
+flake.*
