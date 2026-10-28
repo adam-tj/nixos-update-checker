@@ -85,7 +85,7 @@ function resetButton(settings, key) {
 }
 
 /** A folder-picker suffix that writes the chosen path into `entry`. */
-function folderButton(window, entry, title) {
+function folderButton(window, title, onPick) {
     const button = new Gtk.Button({
         icon_name: 'folder-symbolic',
         valign: Gtk.Align.CENTER,
@@ -98,13 +98,50 @@ function folderButton(window, entry, title) {
             try {
                 const folder = d.select_folder_finish(res);
                 if (folder?.get_path())
-                    entry.text = folder.get_path();
+                    onPick(folder.get_path());
             } catch (e) {
                 // dialog cancelled
             }
         });
     });
     return button;
+}
+
+/**
+ * An entry row that writes its setting only on Apply or Enter, like the
+ * channel row, instead of on every keystroke. Apply is greyed out while the
+ * text matches what is stored. Returns the row, its Apply button, and a
+ * `set` function that fills in and applies a value in one step.
+ */
+function applyRow(settings, key, title) {
+    const row = new Adw.EntryRow({title, text: settings.get_string(key)});
+    const applyBtn = new Gtk.Button({label: 'Apply', valign: Gtk.Align.CENTER});
+
+    const sync = () => {
+        applyBtn.sensitive = row.text.trim() !== settings.get_string(key);
+    };
+    const commit = () => {
+        settings.set_string(key, row.text.trim());
+        sync();
+    };
+
+    applyBtn.connect('clicked', commit);
+    row.connect('entry-activated', commit);          // Enter applies too
+    row.connect('notify::text', sync);
+
+    // Follow changes made elsewhere: the reset button, or "Reset all settings".
+    settings.connect(`changed::${key}`, () => {
+        const stored = settings.get_string(key);
+        if (row.text.trim() !== stored)
+            row.text = stored;
+        sync();
+    });
+    sync();
+
+    return {row, applyBtn, set: value => {
+        row.text = value;
+        commit();
+    }};
 }
 
 function caption() {
@@ -347,9 +384,11 @@ export default class Prefs extends ExtensionPreferences {
         settings.bind('flake-enabled', enabled, 'active', Gio.SettingsBindFlags.DEFAULT);
         flake.add(enabled);
 
-        const path = new Adw.EntryRow({title: 'Flake folder or flake.lock (e.g. ~/nixos-config)'});
-        settings.bind('flake-path', path, 'text', Gio.SettingsBindFlags.DEFAULT);
-        path.add_suffix(folderButton(window, path, 'Choose your flake folder'));
+        // Picking a folder is itself the confirmation, so it applies at once.
+        const p1 = applyRow(settings, 'flake-path', 'Flake folder or flake.lock (e.g. ~/nixos-config)');
+        const path = p1.row;
+        path.add_suffix(folderButton(window, 'Choose your flake folder', p1.set));
+        path.add_suffix(p1.applyBtn);
         flake.add(path);
 
         const second = new Adw.SwitchRow({
@@ -359,20 +398,21 @@ export default class Prefs extends ExtensionPreferences {
         settings.bind('second-flake-enabled', second, 'active', Gio.SettingsBindFlags.DEFAULT);
         flake.add(second);
 
-        const path2 = new Adw.EntryRow({title: 'Second flake folder or flake.lock'});
-        settings.bind('flake-path-2', path2, 'text', Gio.SettingsBindFlags.DEFAULT);
-        path2.add_suffix(folderButton(window, path2, 'Choose your second flake folder'));
+        const p2 = applyRow(settings, 'flake-path-2', 'Second flake folder or flake.lock');
+        const path2 = p2.row;
+        path2.add_suffix(folderButton(window, 'Choose your second flake folder', p2.set));
+        path2.add_suffix(p2.applyBtn);
         flake.add(path2);
 
-        const ignored = new Adw.EntryRow({title: 'Ignored inputs (comma-separated names)'});
-        settings.bind('ignored-inputs', ignored, 'text', Gio.SettingsBindFlags.DEFAULT);
+        const ig = applyRow(settings, 'ignored-inputs', 'Ignored inputs (comma-separated names)');
+        const ignored = ig.row;
+        ignored.add_suffix(ig.applyBtn);
         ignored.add_suffix(resetButton(settings, 'ignored-inputs'));
         flake.add(ignored);
 
-        const order = new Adw.EntryRow({
-            title: 'Input order (comma-separated names)',
-        });
-        settings.bind('input-order', order, 'text', Gio.SettingsBindFlags.DEFAULT);
+        const ord = applyRow(settings, 'input-order', 'Input order (comma-separated names)');
+        const order = ord.row;
+        order.add_suffix(ord.applyBtn);
         order.add_suffix(resetButton(settings, 'input-order'));
         flake.add(order);
 

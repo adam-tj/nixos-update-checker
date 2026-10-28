@@ -251,13 +251,6 @@ class Indicator extends PanelMenu.Button {
         this.menu.addMenuItem(this._inputsSection);
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
-        this._compareItem = this.menu.addAction('Show new system commits on GitHub', () => {
-            if (this._localHash && this._remoteHash) {
-                Gio.AppInfo.launch_default_for_uri(
-                    `https://github.com/NixOS/nixpkgs/compare/${this._localHash}...${this._remoteHash}`, null);
-            }
-        });
-        this._compareItem.visible = false;
         this.menu.addAction('Check now', () => this._checkSafely());
         this.menu.addAction('Settings', () => {
             // openPreferences() rejects asynchronously when prefs.js throws;
@@ -711,8 +704,6 @@ class Indicator extends PanelMenu.Button {
 
         // System lines
         if (sys) {
-            this._localHash = sys.localHash;
-            this._remoteHash = sys.remoteHash;
             this._local.label.text = `Installed: ${sys.version}  (${sys.localHash.slice(0, 7)})`;
             this._remote.label.text =
                 `Latest ${sys.channel}${sys.detected ? ' (detected)' : ''}: ${sys.remoteHash.slice(0, 7)}`;
@@ -720,7 +711,6 @@ class Indicator extends PanelMenu.Button {
             this._local.label.text = '';
             this._remote.label.text = '';
         }
-        this._compareItem.visible = !!sys && !sys.upToDate;
 
         // Overall state: system behind > inputs behind > current > unknown
         let overall, systemText;
