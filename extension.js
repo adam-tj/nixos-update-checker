@@ -446,7 +446,7 @@ class Indicator extends PanelMenu.Button {
         return promise;
     }
 
-    async _fetchText(url, accept = null) {
+    async _fetchText(url, accept = null, withDate = false) {
         const msg = Soup.Message.new('GET', url);
         if (accept)
             msg.get_request_headers().append('Accept', accept);
@@ -465,7 +465,14 @@ class Indicator extends PanelMenu.Button {
             err.status = status;
             throw err;
         }
-        return new TextDecoder().decode(bytes.get_data()).trim();
+        const text = new TextDecoder().decode(bytes.get_data()).trim();
+        if (!withDate)
+            return text;
+
+        // When the file was published. Absent or unparseable means unknown.
+        const header = msg.get_response_headers().get_one('last-modified');
+        const ms = header ? Date.parse(header) : NaN;
+        return {text, modified: Number.isFinite(ms) ? Math.floor(ms / 1000) : null};
     }
 
     // ---- system check (nixos-version vs channel) -------------------------
@@ -515,16 +522,22 @@ class Indicator extends PanelMenu.Button {
         const channel = override || await this._detectChannel(version);
         const detected = !override;
 
-        let remoteHash;
+        let remoteHash, publishedAt;
         try {
-            remoteHash = await this._fetchText(`https://channels.nixos.org/${channel}/git-revision`);
+            // The channel's Last-Modified header is when this revision became
+            // available, which is the age that matters, not the install's.
+            ({text: remoteHash, modified: publishedAt} = await this._fetchText(
+                `https://channels.nixos.org/${channel}/git-revision`, null, true));
         } catch (e) {
             throw new Error(e.status === 404 ? `channel "${channel}" not found` : e.message);
         }
         if (!/^[0-9a-f]{40}$/.test(remoteHash))
             throw new Error('Unexpected response from channels.nixos.org');
 
-        return {channel, detected, version, localHash, remoteHash, upToDate: localHash === remoteHash};
+        return {
+            channel, detected, version, localHash, remoteHash, publishedAt,
+            upToDate: localHash === remoteHash,
+        };
     }
 
     // ---- flake input check (flake.lock vs GitHub) -------------------------
@@ -716,7 +729,7 @@ class Indicator extends PanelMenu.Button {
         let overall, systemText;
         if (sys && !sys.upToDate) {
             overall = 'outdated';
-            systemText = `Update available${this._ageNote(sys.version)}`;
+            systemText = `Update available${this._publishedNote(sys)}`;
         } else if (sys) {
             systemText = `System up to date with ${sys.channel}`;
             overall = 'current';
@@ -771,7 +784,7 @@ class Indicator extends PanelMenu.Button {
                 this._flushHeld();
 
             if (sys && !sys.upToDate && this._lastSystemState !== 'outdated')
-                this._notify('NixOS update available', `A newer ${sys.channel} revision is out${this._ageNote(sys.version)}.`);
+                this._notify('NixOS update available', `A newer ${sys.channel} revision is out${this._publishedNote(sys)}.`);
 
             if (this._settings.get_boolean('notify-per-episode')) {
                 const fresh = behindNames.filter(n => !this._notified.has(n));
@@ -788,14 +801,21 @@ class Indicator extends PanelMenu.Button {
         this._applyVisibility();
     }
 
-    _ageNote(version) {
-        // nixos-version looks like "26.11.20261020.abc1234 (Name)"; pull the date.
-        const m = version.match(/\.(\d{4})(\d{2})(\d{2})\./);
-        if (!m)
+    /** " — published 2 days ago", or nothing if the date is unknown. */
+    _publishedNote(sys) {
+        if (!sys?.publishedAt)
             return '';
-        const built = GLib.DateTime.new_local(+m[1], +m[2], +m[3], 0, 0, 0);
-        const days = Math.floor(GLib.DateTime.new_now_local().difference(built) / 86400e6);
-        return ` — your nixpkgs is ${days} day${days === 1 ? '' : 's'} old`;
+        const secs = Math.max(0, GLib.get_real_time() / 1e6 - sys.publishedAt);
+        const hours = Math.floor(secs / 3600);
+        const days = Math.floor(secs / 86400);
+        let ago;
+        if (hours < 1)
+            ago = 'less than an hour ago';
+        else if (days < 1)
+            ago = `${hours} hour${hours === 1 ? '' : 's'} ago`;
+        else
+            ago = `${days} day${days === 1 ? '' : 's'} ago`;
+        return ` — published ${ago}`;
     }
 
     // ---- persistent cache of the last result -----------------------------
