@@ -13,10 +13,6 @@
       <default>''</default>
       <summary>Channel worked out from nixos-version (written by the extension)</summary>
     </key>
-    <key name="autodetect-channel" type="b">
-      <default>true</default>
-      <summary>Work out the channel from nixos-version</summary>
-    </key>
     <key name="color-system" type="s">
       <default>'#ff5555'</default>
       <summary>Icon colour when the system is behind</summary>
@@ -50,11 +46,6 @@
       <summary>Order to list inputs in</summary>
       <description>Comma-separated input names. "system" means whichever input built the running system; "*" marks where unlisted inputs go. Anything unlisted is sorted alphabetically.</description>
     </key>
-    <key name="muted-inputs" type="s">
-      <default>''</default>
-      <summary>Comma-separated input names that never colour the icon</summary>
-      <description>Still checked and still listed, but excluded from the icon state.</description>
-    </key>
     <key name="hide-inputs" type="b">
       <default>false</default>
       <summary>Hide the flake input list in the menu</summary>
@@ -64,27 +55,9 @@
       <default>false</default>
       <summary>List only inputs that are behind</summary>
     </key>
-    <key name="sort-order" type="s">
-      <choices>
-        <choice value="lock"/>
-        <choice value="behind"/>
-        <choice value="age"/>
-      </choices>
-      <default>'lock'</default>
-      <summary>Order of the input list</summary>
-    </key>
     <key name="color-inputs" type="s">
       <default>'#ffb000'</default>
       <summary>Icon colour when only flake inputs are behind</summary>
-    </key>
-    <key name="update-command" type="s">
-      <default>'nix flake update {input}'</default>
-      <summary>Command copied from a behind input's menu</summary>
-      <description>{input} is replaced with the input's name.</description>
-    </key>
-    <key name="show-open-folder" type="b">
-      <default>true</default>
-      <summary>Show an "Open flake folder" entry in the menu</summary>
     </key>
 
     <!-- General -->
@@ -118,10 +91,6 @@
       <default>'08:00'</default>
       <summary>End of the quiet window (HH:MM)</summary>
     </key>
-    <key name="notify-once-daily" type="b">
-      <default>false</default>
-      <summary>At most one notification per item per day</summary>
-    </key>
     <key name="check-reboot" type="b">
       <default>true</default>
       <summary>Warn when the booted kernel is older than the current system</summary>
@@ -152,10 +121,6 @@
     <key name="cache-results" type="b">
       <default>true</default>
       <summary>Remember the last result between sessions</summary>
-    </key>
-    <key name="failure-backoff" type="b">
-      <default>true</default>
-      <summary>Retry a repeatedly failing input less often</summary>
     </key>
   </schema>
 </schemalist>

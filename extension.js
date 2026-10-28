@@ -79,7 +79,9 @@ function gitLsRemote(url, pattern) {
             launcher.setenv('GIT_ASKPASS', '', true);
             launcher.setenv('SSH_ASKPASS', '', true);
             launcher.setenv('GCM_INTERACTIVE', 'never', true);
-            proc = launcher.spawnv(['git', 'ls-remote', '--exit-code', url, pattern]);
+            // `--` stops git treating a URL from flake.lock as an option;
+            // without it a crafted `--upload-pack=...` input would be honoured.
+            proc = launcher.spawnv(['git', 'ls-remote', '--exit-code', '--', url, pattern]);
         } catch (e) {
             reject(new Error('git could not be run'));
             return;
