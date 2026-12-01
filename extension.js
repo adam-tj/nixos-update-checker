@@ -214,7 +214,7 @@ class Indicator extends PanelMenu.Button {
         this._settings = ext.getSettings();
         this._session = new Soup.Session({timeout: 20, user_agent: 'gnome-nixos-update-checker'});
         this._shaCache = new Map();   // owner/repo@ref -> {sha, etag}
-        this._pending = new Map();    // in-flight dedupe
+        this._inflight = new Map();   // in-flight dedupe
         this._rateLimitedUntil = 0;
         this._lastSystemState = null;
         this._lastInputsKey = '';
@@ -389,8 +389,8 @@ class Indicator extends PanelMenu.Button {
      */
     _githubSha(owner, repo, ref) {
         const key = `${owner}/${repo}@${ref}`;
-        if (this._pending.has(key))
-            return this._pending.get(key);
+        if (this._inflight.has(key))
+            return this._inflight.get(key);
 
         const promise = (async () => {
             const cached = this._shaCache.get(key);
@@ -448,8 +448,8 @@ class Indicator extends PanelMenu.Button {
             return {sha, stale: false};
         })();
 
-        this._pending.set(key, promise);
-        promise.catch(() => {}).then(() => this._pending.delete(key));
+        this._inflight.set(key, promise);
+        promise.catch(() => {}).then(() => this._inflight.delete(key));
         return promise;
     }
 
