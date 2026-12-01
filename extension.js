@@ -346,6 +346,15 @@ class Indicator extends PanelMenu.Button {
                         'Notifications from NixOS Update Checker are working.');
                 }
             }),
+            // Same path as a real notice: off with the notify switch, held
+            // during quiet hours and delivered by the next check after them.
+            this._settings.connect('changed::test-notification-real', () => {
+                if (this._settings.get_uint('test-notification-real') !== 0 &&
+                    this._settings.get_boolean('notify')) {
+                    this._notify('Test notification (as a real notice)',
+                        'This test followed quiet hours and the notification switch.');
+                }
+            }),
         ];
 
         this._watchNetwork();

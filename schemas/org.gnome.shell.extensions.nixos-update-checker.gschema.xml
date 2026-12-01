@@ -118,6 +118,11 @@
       <summary>Test notification trigger (internal)</summary>
       <description>The settings window increments this to ask the extension for a test notification. Changes to 0 are ignored, so resetting it sends nothing.</description>
     </key>
+    <key name="test-notification-real" type="u">
+      <default>0</default>
+      <summary>Test notification trigger that follows the normal rules (internal)</summary>
+      <description>Like test-notification, but the test follows quiet hours and the notify switch, as a real notice does. Changes to 0 are ignored.</description>
+    </key>
     <key name="hide-system-lines" type="b">
       <default>false</default>
       <summary>Leave the system lines out of the menu</summary>

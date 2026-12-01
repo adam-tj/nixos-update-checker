@@ -629,21 +629,29 @@ export default class Prefs extends ExtensionPreferences {
         // --- Developer --------------------------------------------------------
         // This window runs outside the shell and can't post a shell
         // notification itself, so it bumps a counter the extension watches.
-        const developer = new Adw.PreferencesGroup({title: 'Developer'});
+        const developer = new Adw.PreferencesGroup({
+            title: 'Developer',
+            description: 'The extension must be enabled for these to work.',
+        });
         settings.bind('developer-options', developer, 'visible', Gio.SettingsBindFlags.GET);
 
-        const testRow = new Adw.ActionRow({
-            title: 'Send test notification',
-            subtitle: 'Sent at once, even during quiet hours or with notifications off. ' +
-                'The extension must be enabled.',
-        });
-        const testBtn = new Gtk.Button({label: 'Send', valign: Gtk.Align.CENTER});
-        testBtn.connect('clicked', () => {
-            settings.set_uint('test-notification', settings.get_uint('test-notification') + 1);
-        });
-        testRow.add_suffix(testBtn);
-        testRow.activatable_widget = testBtn;
-        developer.add(testRow);
+        const triggerRow = (key, title, subtitle) => {
+            const row = new Adw.ActionRow({title, subtitle});
+            const button = new Gtk.Button({label: 'Send', valign: Gtk.Align.CENTER});
+            button.connect('clicked', () => settings.set_uint(key, settings.get_uint(key) + 1));
+            row.add_suffix(button);
+            row.activatable_widget = button;
+            return row;
+        };
+
+        developer.add(triggerRow('test-notification',
+            'Send test notification now',
+            'Ignores quiet hours and the notification switch.'));
+        developer.add(triggerRow('test-notification-real',
+            'Send test notification as a real notice',
+            'Follows quiet hours and the notification switch. During quiet hours ' +
+            'it is held until the first check after they end; use Check now to ' +
+            'deliver it sooner.'));
         page.add(developer);
 
         // --- License ----------------------------------------------------------
