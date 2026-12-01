@@ -968,7 +968,7 @@ class Indicator extends PanelMenu.Button {
             return typeof data?.savedAt === 'number' ? data : null;
         } catch (e) {
             // A missing file on first run is normal and not worth reporting.
-            if (!(e instanceof GLib.FileError) && e?.code !== GLib.FileError.NOENT)
+            if (!(e instanceof GLib.FileError && e.code === GLib.FileError.NOENT))
                 console.warn(`nixos-update-checker: could not read cache: ${e}`);
             return null;
         }
