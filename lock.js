@@ -209,6 +209,40 @@ export function withinWindow(nowMinutes, from, to) {
         : nowMinutes >= from || nowMinutes < to;
 }
 
+/**
+ * The stable release a channel follows, or null for anything else.
+ * "nixos-26.05" and "nixos-26.05-small" -> "26.05"; "nixos-unstable" -> null.
+ */
+export function stableRelease(channel) {
+    const m = (channel ?? '').match(/^nixos-(\d{2}\.\d{2})(?:-small)?$/);
+    return m ? m[1] : null;
+}
+
+/** Order two "YY.MM" releases: negative, zero or positive, like a sort. */
+export function compareReleases(a, b) {
+    const [ay, am] = a.split('.').map(Number);
+    const [by, bm] = b.split('.').map(Number);
+    return ay - by || am - bm;
+}
+
+/**
+ * The newest final release newer than `after`, from tag names such as
+ * "refs/tags/26.05". Betas and pre-releases ("26.11-beta", "26.11-pre") and
+ * peeled tags ("26.05^{}") are ignored. Returns null if there is none.
+ *
+ * Looked up rather than calculated, so it keeps working if NixOS changes
+ * its release months, as it did in 2021 (.03/.09 to .05/.11).
+ */
+export function newestRelease(tagNames, after) {
+    let best = null;
+    for (const name of tagNames) {
+        const m = name.match(/^(?:refs\/tags\/)?(\d{2}\.\d{2})$/);
+        if (m && compareReleases(m[1], after) > 0 && (!best || compareReleases(m[1], best) > 0))
+            best = m[1];
+    }
+    return best;
+}
+
 export function splitList(str) {
     return (str ?? '').split(',').map(s => s.trim()).filter(Boolean);
 }

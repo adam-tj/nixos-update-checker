@@ -35,6 +35,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {
     parseLock, uncheckableReason, gitUrlFor, compareUrl, pickRef, gitErrorMessage,
     ageDays, formatAgo, splitList, orderInputs, parseClock, withinWindow,
+    stableRelease, compareReleases, newestRelease,
 } from './lock.js';
 
 const GIT_TIMEOUT_SECONDS = 20;
@@ -42,6 +43,11 @@ const GIT_TIMEOUT_SECONDS = 20;
 // The newest built generation: what the next boot will use. `nixos-rebuild
 // boot` moves this without touching /run/current-system.
 const PENDING_NIXOS_VERSION = '/nix/var/nix/profiles/system/sw/bin/nixos-version';
+
+const NIXPKGS_GIT = 'https://github.com/NixOS/nixpkgs.git';
+
+// New NixOS releases come out twice a year; once a day is plenty.
+const RELEASE_LOOKUP_SECONDS = 24 * 60 * 60;
 
 const ICON_NAMES = ['current', 'outdated', 'unknown', 'checking', 'reboot'];
 
@@ -101,10 +107,10 @@ function run(argv) {
 }
 
 /**
- * Ask a git server for the revisions matching `pattern`, without cloning.
+ * Ask a git server for the refs matching `patterns`, without cloning.
  * No GitHub API quota is involved, and it works for any git host.
  */
-function gitLsRemote(url, pattern) {
+function gitLsRemote(url, ...patterns) {
     return new Promise((resolve, reject) => {
         let proc;
         try {
@@ -118,7 +124,7 @@ function gitLsRemote(url, pattern) {
             launcher.setenv('GCM_INTERACTIVE', 'never', true);
             // `--` stops git treating a URL from flake.lock as an option;
             // without it a crafted `--upload-pack=...` input would be honoured.
-            proc = launcher.spawnv(['git', 'ls-remote', '--exit-code', '--', url, pattern]);
+            proc = launcher.spawnv(['git', 'ls-remote', '--exit-code', '--', url, ...patterns]);
         } catch (e) {
             reject(new Error('git could not be run'));
             return;
@@ -139,7 +145,9 @@ function gitLsRemote(url, pattern) {
                 if (timedOut) {
                     reject(new Error('timed out'));
                 } else if (!p.get_successful()) {
-                    reject(new Error(gitErrorMessage(err, p.get_exit_status())));
+                    const e = new Error(gitErrorMessage(err, p.get_exit_status()));
+                    e.exitCode = p.get_exit_status();   // 2: nothing matched
+                    reject(e);
                 } else {
                     resolve(out ?? '');
                 }
@@ -294,7 +302,10 @@ class Indicator extends PanelMenu.Button {
         this._checked = new PopupMenu.PopupMenuItem('', {reactive: false});
         this._reboot = new PopupMenu.PopupMenuItem('', {reactive: false});
         this._reboot.visible = false;
-        for (const i of [this._status, this._local, this._remote, this._pending, this._reboot])
+        this._release = new PopupMenu.PopupMenuItem('', {reactive: false});
+        this._release.visible = false;
+        for (const i of [this._status, this._local, this._remote, this._pending, this._reboot,
+            this._release])
             this.menu.addMenuItem(i);
 
         // Supporting detail, dimmed so the eye lands on the status line.
@@ -312,7 +323,7 @@ class Indicator extends PanelMenu.Button {
         this.menu.addMenuItem(this._inputsSection);
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
-        this.menu.addAction('Check now', () => this._checkSafely());
+        this.menu.addAction('Check now', () => this._checkSafely(true));
         this.menu.addAction('Settings', () => {
             // openPreferences() rejects asynchronously when prefs.js throws;
             // without this the shell logs an unhandled rejection instead.
@@ -340,6 +351,7 @@ class Indicator extends PanelMenu.Button {
         this._settingsIds = [
             this._settings.connect('changed::interval-minutes', () => this._schedule()),
             this._settings.connect('changed::channel', () => this._checkSoon()),
+            this._settings.connect('changed::check-new-release', () => this._checkSoon()),
             this._settings.connect('changed::flake-path', () => this._checkSoon()),
             this._settings.connect('changed::flake-enabled', () => this._checkSoon()),
             this._settings.connect('changed::second-flake-enabled', () => this._checkSoon()),
@@ -594,7 +606,7 @@ class Indicator extends PanelMenu.Button {
         return channel;
     }
 
-    async _checkSystem() {
+    async _checkSystem(force = false) {
         const [localHash, version, pendingRaw] = await Promise.all([
             run(['nixos-version', '--hash']),
             run(['nixos-version']),
@@ -616,6 +628,10 @@ class Indicator extends PanelMenu.Button {
             const channel = override || await this._detectChannel(version);
             const detected = !override;
 
+            // Runs alongside the channel request below, so it doesn't delay
+            // the system result. Never rejects.
+            const newRelease = this._newRelease(channel, force);
+
             let remoteHash, publishedAt;
             try {
                 // The channel's Last-Modified header is when this revision became
@@ -636,12 +652,86 @@ class Indicator extends PanelMenu.Button {
                 channel, detected, version, localHash, remoteHash, publishedAt, pendingHash,
                 pendingDiffers: !!pendingHash && pendingHash !== localHash,
                 upToDate: newest === remoteHash,
+                newRelease: await newRelease,
             };
         } catch (e) {
             e.localHash = localHash;
             e.pendingHash = pendingHash;
             throw e;
         }
+    }
+
+    /**
+     * On a stable channel, the newest NixOS release newer than the one
+     * installed, as {from: '26.05', to: '26.11'}, or null.
+     *
+     * A new release's channel appears weeks early, during its beta, so the
+     * channel can't tell; nixpkgs's final release tag ("26.11", not
+     * "26.11-beta") can. The lookup runs at most once a day (`force`, from
+     * "Check now", skips the wait); in between, the last answer is reused.
+     * Never throws: a failed lookup is retried at the next check.
+     */
+    async _newRelease(channel, force = false) {
+        if (!this._settings.get_boolean('check-new-release'))
+            return null;
+        const from = stableRelease(channel);
+        if (!from)
+            return null;
+
+        const now = Math.floor(GLib.get_real_time() / 1e6);
+        const last = this._settings.get_int64('release-checked-at');
+        if (force || now - last >= RELEASE_LOOKUP_SECONDS) {
+            try {
+                // The newest final release, whether or not it is newer than
+                // `from`, so the stored answer stays right if the channel
+                // changes before the next lookup.
+                const found = await this._lookupNewestRelease(from);
+                const known = this._settings.get_string('latest-release');
+                if (found && (!known || compareReleases(found, known) > 0))
+                    this._settings.set_string('latest-release', found);
+                this._settings.set_int64('release-checked-at', now);
+            } catch (e) {
+                console.warn(`nixos-update-checker: release lookup failed: ${e.message}`);
+            }
+        }
+
+        const latest = this._settings.get_string('latest-release');
+        return latest && compareReleases(latest, from) > 0 ? {from, to: latest} : null;
+    }
+
+    /**
+     * Ask nixpkgs for its release tags from the installed release's year
+     * up to next year, and return the newest final one (or null if there
+     * is none in that range). Throws on failure.
+     */
+    async _lookupNewestRelease(from) {
+        const fromYear = Number(from.split('.')[0]);
+        const thisYear = GLib.DateTime.new_now_local().get_year() % 100;
+        const years = [];
+        for (let y = fromYear; y <= Math.max(fromYear, thisYear) + 1; y++)
+            years.push(String(y).padStart(2, '0'));
+
+        let names;
+        if (GLib.find_program_in_path('git') !== null) {
+            try {
+                const out = await gitLsRemote(NIXPKGS_GIT, ...years.map(y => `refs/tags/${y}.*`));
+                names = out.split('\n').map(l => l.split('\t')[1]).filter(Boolean);
+            } catch (e) {
+                if (e.exitCode !== 2)       // 2 means no tags matched: a valid answer
+                    throw e;
+                names = [];
+            }
+        } else {
+            // Without git: one GitHub API request per year, by tag prefix.
+            names = [];
+            for (const y of years) {
+                const text = await this._fetchText(
+                    `https://api.github.com/repos/NixOS/nixpkgs/git/matching-refs/tags/${y}.`,
+                    'application/vnd.github+json');
+                names.push(...JSON.parse(text).map(r => r.ref));
+            }
+        }
+        return newestRelease(names, '00.00');
     }
 
     // ---- flake input check (flake.lock vs GitHub) -------------------------
@@ -753,11 +843,12 @@ class Indicator extends PanelMenu.Button {
     }
 
     // ---- orchestration ------------------------------------------------
-    _checkSafely() {
-        this.check().catch(e => console.error(`nixos-update-checker: check failed: ${e}`));
+    /** `force` comes from "Check now": it also skips the once-a-day release lookup limit. */
+    _checkSafely(force = false) {
+        this.check(force).catch(e => console.error(`nixos-update-checker: check failed: ${e}`));
     }
 
-    async check() {
+    async check(force = false) {
         if (this._checking || this._destroyed)
             return;
         this._checking = true;
@@ -776,7 +867,7 @@ class Indicator extends PanelMenu.Button {
 
         let sys = null, sysErr = null, rows = null, rowsErr = null;
         try {
-            sys = await this._checkSystem();
+            sys = await this._checkSystem(force);
         } catch (e) {
             sysErr = e;
         }
@@ -875,6 +966,12 @@ class Indicator extends PanelMenu.Button {
         this._pending.visible = !hideLines && !!sys?.pendingDiffers;
         if (sys?.pendingDiffers)
             this._pending.label.text = `Pending after reboot: ${sys.pendingHash.slice(0, 7)}`;
+        // Not one of the system lines that switch hides: it is rare and
+        // stays only until you upgrade.
+        const release = sys?.newRelease;
+        this._release.visible = !!release;
+        if (release)
+            this._release.label.text = `NixOS ${release.to} is available — you're on ${release.from}`;
         this._overall = overall;
         this._icon.gicon = this._icons[overall === 'inputs' ? 'outdated' : overall];
         this._applyStyle();
@@ -904,6 +1001,14 @@ class Indicator extends PanelMenu.Button {
 
             if (sys && !sys.upToDate && this._lastSystemState !== 'outdated')
                 this._notify('NixOS update available', `A newer ${sys.channel} revision is out${this._publishedNote(sys)}.`);
+
+            // Once per release, across sessions.
+            const release = sys?.newRelease;
+            if (release && this._settings.get_string('announced-release') !== release.to) {
+                this._notify(`NixOS ${release.to} is out`,
+                    `You're on ${release.from}, which stops getting updates about a month after a new release.`);
+                this._settings.set_string('announced-release', release.to);
+            }
 
             if (this._settings.get_boolean('notify-per-episode')) {
                 const fresh = behindNames.filter(n => !this._notified.has(n));

@@ -13,6 +13,24 @@
       <default>''</default>
       <summary>Channel worked out from nixos-version (written by the extension)</summary>
     </key>
+    <key name="check-new-release" type="b">
+      <default>true</default>
+      <summary>Tell me when a new NixOS release is out</summary>
+      <description>Only on a stable channel. Judged by the final release tag in nixpkgs, so a beta does not count.</description>
+    </key>
+    <key name="announced-release" type="s">
+      <default>''</default>
+      <summary>Newest release already announced (written by the extension)</summary>
+    </key>
+    <key name="latest-release" type="s">
+      <default>''</default>
+      <summary>Newest final NixOS release found by the last lookup (written by the extension)</summary>
+    </key>
+    <key name="release-checked-at" type="x">
+      <default>0</default>
+      <summary>When the newest release was last looked up, in Unix seconds (written by the extension)</summary>
+      <description>Lookups happen at most once a day; "Check now" ignores the limit.</description>
+    </key>
     <key name="color-system" type="s">
       <default>'#ff5555'</default>
       <summary>Icon colour when the system is behind</summary>

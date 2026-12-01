@@ -238,6 +238,13 @@ export default class Prefs extends ExtensionPreferences {
         settings.bind('check-reboot', reboot, 'active', Gio.SettingsBindFlags.DEFAULT);
         sys.add(reboot);
 
+        const newRelease = new Adw.SwitchRow({
+            title: 'Tell me when a new NixOS release is out',
+            subtitle: 'On a stable channel. Once the release is final, not during its beta.',
+        });
+        settings.bind('check-new-release', newRelease, 'active', Gio.SettingsBindFlags.DEFAULT);
+        sys.add(newRelease);
+
         // --- Checking ---------------------------------------------------------
         const checking = new Adw.PreferencesGroup({title: 'Checking'});
         page.add(checking);
