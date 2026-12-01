@@ -65,6 +65,29 @@ Or from a clone of this repository:
 nix-shell -p glib --run 'make install'
 ```
 
+Or, on NixOS, with your system flake. Add the extension as an input:
+
+```nix
+nixos-update-checker = {
+  url = "github:adam-tj/nixos-update-checker/latest";
+  inputs.nixpkgs.follows = "nixpkgs";
+};
+```
+
+`latest` always points at the newest release, and `nix flake update
+nixos-update-checker` moves you to it. To stay on one version, use its tag
+instead, such as `github:adam-tj/nixos-update-checker/v0.2.0`. Set
+`follows` to the nixpkgs input your system is built from.
+
+Then add the package in a NixOS module that has your flake's `inputs`
+(passed in through `specialArgs`, for example), and rebuild:
+
+```nix
+environment.systemPackages = [
+  inputs.nixos-update-checker.packages.${pkgs.stdenv.hostPlatform.system}.default
+];
+```
+
 Then log out and back in, since on Wayland the shell can't be reloaded
 without ending the session, and enable it:
 
