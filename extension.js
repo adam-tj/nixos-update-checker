@@ -562,21 +562,26 @@ class Indicator extends PanelMenu.Button {
      * that is the *next* release, which has no channel yet. So: if a channel
      * exists for that release the system is on stable, and if it 404s the
      * release is still unreleased, which means unstable.
+     *
+     * The answer is remembered per release, so a rebuild that changes the
+     * release (an upgrade, a move between stable and unstable, or an
+     * unstable system updated after a new release came out) detects again.
      */
     async _detectChannel(version) {
-        if (this._detectedChannel)
-            return this._detectedChannel;
-
         const fallback = 'nixos-unstable';
         // Both "26.11.20261023.3ec6363 (Zokor)" and a bare "24.11 (Vicuna)".
         const m = version.match(/^(\d+\.\d+)/);
         if (!m)
             return fallback;
+        const release = m[1];
+
+        if (this._detected?.release === release)
+            return this._detected.channel;
 
         let channel;
         try {
-            await this._fetchText(`https://channels.nixos.org/nixos-${m[1]}/git-revision`);
-            channel = `nixos-${m[1]}`;          // released, so this is a stable system
+            await this._fetchText(`https://channels.nixos.org/nixos-${release}/git-revision`);
+            channel = `nixos-${release}`;       // released, so this is a stable system
         } catch (e) {
             if (e.status === 404)
                 channel = fallback;             // not released yet, so unstable
@@ -584,7 +589,7 @@ class Indicator extends PanelMenu.Button {
                 return this._settings.get_string('detected-channel') || fallback;
         }
 
-        this._detectedChannel = channel;
+        this._detected = {release, channel};
         this._settings.set_string('detected-channel', channel);
         return channel;
     }
