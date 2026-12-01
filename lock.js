@@ -226,21 +226,42 @@ export function compareReleases(a, b) {
 }
 
 /**
- * The newest final release newer than `after`, from tag names such as
- * "refs/tags/26.05". Betas and pre-releases ("26.11-beta", "26.11-pre") and
- * peeled tags ("26.05^{}") are ignored. Returns null if there is none.
+ * The final releases among tag names such as "refs/tags/26.05", oldest
+ * first and without repeats. Betas and pre-releases ("26.11-beta",
+ * "26.11-pre") and peeled tags ("26.05^{}") are left out.
  *
- * Looked up rather than calculated, so it keeps working if NixOS changes
- * its release months, as it did in 2021 (.03/.09 to .05/.11).
+ * Releases are looked up rather than calculated, so this keeps working if
+ * NixOS changes its release months, as it did in 2021 (.03/.09 to .05/.11).
  */
-export function newestRelease(tagNames, after) {
-    let best = null;
+export function finalReleases(tagNames) {
+    const found = new Set();
     for (const name of tagNames) {
         const m = name.match(/^(?:refs\/tags\/)?(\d{2}\.\d{2})$/);
-        if (m && compareReleases(m[1], after) > 0 && (!best || compareReleases(m[1], best) > 0))
-            best = m[1];
+        if (m)
+            found.add(m[1]);
     }
-    return best;
+    return [...found].sort(compareReleases);
+}
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+    'August', 'September', 'October', 'November', 'December'];
+
+/**
+ * Estimated last month of updates for a release, as {year, month, label}.
+ * A release gets about seven months: until roughly a month after the next
+ * one, six months later. "25.11" -> June 2026. Only an estimate: a late
+ * release can stretch it, and the policy could change.
+ */
+export function supportEnds(release) {
+    const [yy, mm] = release.split('.').map(Number);
+    const total = (2000 + yy) * 12 + (mm - 1) + 7;
+    const year = Math.floor(total / 12), month = total % 12 + 1;
+    return {year, month, label: `${MONTHS[month - 1]} ${year}`};
+}
+
+/** Whether `now` ({year, month}) is past the month `end` ({year, month}). */
+export function monthPassed(end, now) {
+    return now.year > end.year || (now.year === end.year && now.month > end.month);
 }
 
 export function splitList(str) {

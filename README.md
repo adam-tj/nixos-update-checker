@@ -15,9 +15,9 @@ touches your `flake.lock`.
 - **Automatic channel detection.** Works out whether you're on stable or
   unstable. You can override it in Settings for channels such as
   `nixos-unstable-small`.
-- **New release notice.** On a stable channel, tells you once the next NixOS
-  release is out. It goes by the final release tag in nixpkgs, so a release
-  still in beta doesn't count.
+- **New release notice.** On a stable channel, tells you once a newer NixOS
+  release is out, and whether yours still gets updates. It goes by the final
+  release tags in nixpkgs, so a release still in beta doesn't count.
 - **Flake input check** (optional). Compares each top-level input in up to two
   `flake.lock` files with its upstream branch using `git ls-remote`, which
   works for any git host and uses no API quota. Without `git`, GitHub inputs

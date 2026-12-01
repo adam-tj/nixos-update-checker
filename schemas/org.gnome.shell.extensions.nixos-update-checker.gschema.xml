@@ -22,9 +22,10 @@
       <default>''</default>
       <summary>Newest release already announced (written by the extension)</summary>
     </key>
-    <key name="latest-release" type="s">
-      <default>''</default>
-      <summary>Newest final NixOS release found by the last lookup (written by the extension)</summary>
+    <key name="final-releases" type="as">
+      <default>[]</default>
+      <summary>Final NixOS releases seen by the release lookup (written by the extension)</summary>
+      <description>Used between lookups, to tell how many releases are newer than the installed one.</description>
     </key>
     <key name="release-checked-at" type="x">
       <default>0</default>

@@ -35,7 +35,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {
     parseLock, uncheckableReason, gitUrlFor, compareUrl, pickRef, gitErrorMessage,
     ageDays, formatAgo, splitList, orderInputs, parseClock, withinWindow,
-    stableRelease, compareReleases, newestRelease,
+    stableRelease, compareReleases, finalReleases, supportEnds, monthPassed,
 } from './lock.js';
 
 const GIT_TIMEOUT_SECONDS = 20;
@@ -663,7 +663,8 @@ class Indicator extends PanelMenu.Button {
 
     /**
      * On a stable channel, the newest NixOS release newer than the one
-     * installed, as {from: '26.05', to: '26.11'}, or null.
+     * installed, as {from: '25.11', to: '26.05', ended, endsLabel}, or null.
+     * `ended` says whether the installed release still gets updates.
      *
      * A new release's channel appears weeks early, during its beta, so the
      * channel can't tell; nixpkgs's final release tag ("26.11", not
@@ -682,29 +683,47 @@ class Indicator extends PanelMenu.Button {
         const last = this._settings.get_int64('release-checked-at');
         if (force || now - last >= RELEASE_LOOKUP_SECONDS) {
             try {
-                // The newest final release, whether or not it is newer than
-                // `from`, so the stored answer stays right if the channel
-                // changes before the next lookup.
-                const found = await this._lookupNewestRelease(from);
-                const known = this._settings.get_string('latest-release');
-                if (found && (!known || compareReleases(found, known) > 0))
-                    this._settings.set_string('latest-release', found);
+                // Every final release seen, newer than `from` or not, so the
+                // stored answer stays right if the channel changes before the
+                // next lookup.
+                const found = await this._lookupFinalReleases(from);
+                const known = this._settings.get_strv('final-releases');
+                const merged = [...new Set([...known, ...found])].sort(compareReleases);
+                this._settings.set_strv('final-releases', merged);
                 this._settings.set_int64('release-checked-at', now);
             } catch (e) {
                 console.warn(`nixos-update-checker: release lookup failed: ${e.message}`);
             }
         }
 
-        const latest = this._settings.get_string('latest-release');
-        return latest && compareReleases(latest, from) > 0 ? {from, to: latest} : null;
+        const newer = this._settings.get_strv('final-releases')
+            .filter(r => compareReleases(r, from) > 0);
+        if (!newer.length)
+            return null;
+
+        // Two newer releases: support certainly ended. One: it ends about a
+        // month after that release, estimated from the version number; the
+        // date only picks the wording, never whether there is a notice.
+        const ends = supportEnds(from);
+        const today = GLib.DateTime.new_now_local();
+        const ended = newer.length >= 2 ||
+            monthPassed(ends, {year: today.get_year(), month: today.get_month()});
+        return {from, to: newer[newer.length - 1], ended, endsLabel: ends.label};
+    }
+
+    /** "which no longer gets updates" or "which gets updates until …", for the notice and the menu. */
+    _supportNote(release) {
+        return release.ended
+            ? `which no longer gets updates`
+            : `which gets updates until about the end of ${release.endsLabel}`;
     }
 
     /**
      * Ask nixpkgs for its release tags from the installed release's year
-     * up to next year, and return the newest final one (or null if there
-     * is none in that range). Throws on failure.
+     * up to next year, and return the final releases among them, oldest
+     * first. Throws on failure.
      */
-    async _lookupNewestRelease(from) {
+    async _lookupFinalReleases(from) {
         const fromYear = Number(from.split('.')[0]);
         const thisYear = GLib.DateTime.new_now_local().get_year() % 100;
         const years = [];
@@ -731,7 +750,7 @@ class Indicator extends PanelMenu.Button {
                 names.push(...JSON.parse(text).map(r => r.ref));
             }
         }
-        return newestRelease(names, '00.00');
+        return finalReleases(names);
     }
 
     // ---- flake input check (flake.lock vs GitHub) -------------------------
@@ -971,7 +990,7 @@ class Indicator extends PanelMenu.Button {
         const release = sys?.newRelease;
         this._release.visible = !!release;
         if (release)
-            this._release.label.text = `NixOS ${release.to} is available — you're on ${release.from}`;
+            this._release.label.text = `NixOS ${release.to} is available — you're on ${release.from}, ${this._supportNote(release)}`;
         this._overall = overall;
         this._icon.gicon = this._icons[overall === 'inputs' ? 'outdated' : overall];
         this._applyStyle();
@@ -1006,7 +1025,7 @@ class Indicator extends PanelMenu.Button {
             const release = sys?.newRelease;
             if (release && this._settings.get_string('announced-release') !== release.to) {
                 this._notify(`NixOS ${release.to} is out`,
-                    `You're on ${release.from}, which stops getting updates about a month after a new release.`);
+                    `You're on ${release.from}, ${this._supportNote(release)}.`);
                 this._settings.set_string('announced-release', release.to);
             }
 

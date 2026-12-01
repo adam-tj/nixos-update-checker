@@ -670,7 +670,7 @@ export default class Prefs extends ExtensionPreferences {
         });
         const releaseBtn = new Gtk.Button({label: 'Reset', valign: Gtk.Align.CENTER});
         releaseBtn.connect('clicked', () => {
-            for (const key of ['announced-release', 'latest-release', 'release-checked-at'])
+            for (const key of ['announced-release', 'final-releases', 'release-checked-at'])
                 settings.reset(key);
         });
         releaseRow.add_suffix(releaseBtn);
