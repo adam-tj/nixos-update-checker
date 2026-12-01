@@ -338,6 +338,14 @@ class Indicator extends PanelMenu.Button {
             this._settings.connect('changed::only-outdated', () => this._rerenderInputs()),
             this._settings.connect('changed::color-system', () => this._applyStyle()),
             this._settings.connect('changed::color-inputs', () => this._applyStyle()),
+            // Developer option. Bypasses quiet hours and the notify switch on
+            // purpose; 0 is a reset, not a request.
+            this._settings.connect('changed::test-notification', () => {
+                if (this._settings.get_uint('test-notification') !== 0) {
+                    sendNotification(this._icons.outdated, 'Test notification',
+                        'Notifications from NixOS Update Checker are working.');
+                }
+            }),
         ];
 
         this._watchNetwork();

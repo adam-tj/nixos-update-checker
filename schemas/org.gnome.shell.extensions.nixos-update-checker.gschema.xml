@@ -109,6 +109,15 @@
       <default>false</default>
       <summary>Show the version number in the menu</summary>
     </key>
+    <key name="developer-options" type="b">
+      <default>false</default>
+      <summary>Show developer options on the About tab</summary>
+    </key>
+    <key name="test-notification" type="u">
+      <default>0</default>
+      <summary>Test notification trigger (internal)</summary>
+      <description>The settings window increments this to ask the extension for a test notification. Changes to 0 are ignored, so resetting it sends nothing.</description>
+    </key>
     <key name="hide-system-lines" type="b">
       <default>false</default>
       <summary>Leave the system lines out of the menu</summary>

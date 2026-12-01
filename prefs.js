@@ -609,6 +609,13 @@ export default class Prefs extends ExtensionPreferences {
         settings.bind('show-version', showVersion, 'active', Gio.SettingsBindFlags.DEFAULT);
         info.add(showVersion);
 
+        const devOptions = new Adw.SwitchRow({
+            title: 'Developer options',
+            subtitle: 'Shows tools for testing the extension.',
+        });
+        settings.bind('developer-options', devOptions, 'active', Gio.SettingsBindFlags.DEFAULT);
+        info.add(devOptions);
+
         const licenseRow = new Adw.ActionRow({title: 'License'});
         const licenseName = new Gtk.Label({
             label: 'GPL-2.0-or-later',
@@ -618,6 +625,26 @@ export default class Prefs extends ExtensionPreferences {
         licenseRow.add_suffix(licenseName);
         info.add(licenseRow);
         page.add(info);
+
+        // --- Developer --------------------------------------------------------
+        // This window runs outside the shell and can't post a shell
+        // notification itself, so it bumps a counter the extension watches.
+        const developer = new Adw.PreferencesGroup({title: 'Developer'});
+        settings.bind('developer-options', developer, 'visible', Gio.SettingsBindFlags.GET);
+
+        const testRow = new Adw.ActionRow({
+            title: 'Send test notification',
+            subtitle: 'Sent at once, even during quiet hours or with notifications off. ' +
+                'The extension must be enabled.',
+        });
+        const testBtn = new Gtk.Button({label: 'Send', valign: Gtk.Align.CENTER});
+        testBtn.connect('clicked', () => {
+            settings.set_uint('test-notification', settings.get_uint('test-notification') + 1);
+        });
+        testRow.add_suffix(testBtn);
+        testRow.activatable_widget = testBtn;
+        developer.add(testRow);
+        page.add(developer);
 
         // --- License ----------------------------------------------------------
         const licenseGroup = new Adw.PreferencesGroup({title: 'License'});
