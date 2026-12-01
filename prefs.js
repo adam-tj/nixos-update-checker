@@ -659,6 +659,23 @@ export default class Prefs extends ExtensionPreferences {
             'Follows quiet hours and the notification switch. During quiet hours ' +
             'it is held until the first check after they end; use Check now to ' +
             'deliver it sooner.'));
+
+        // Plain settings the extension reads at each check, so no trigger
+        // is needed. Opened from the test window, this also writes to the
+        // test window's settings, unlike gsettings from another terminal.
+        const releaseRow = new Adw.ActionRow({
+            title: 'Reset release notice',
+            subtitle: 'Forgets the announced release and the last lookup. ' +
+                'Click Check now afterwards to look again and notify.',
+        });
+        const releaseBtn = new Gtk.Button({label: 'Reset', valign: Gtk.Align.CENTER});
+        releaseBtn.connect('clicked', () => {
+            for (const key of ['announced-release', 'latest-release', 'release-checked-at'])
+                settings.reset(key);
+        });
+        releaseRow.add_suffix(releaseBtn);
+        releaseRow.activatable_widget = releaseBtn;
+        developer.add(releaseRow);
         page.add(developer);
 
         // --- License ----------------------------------------------------------
