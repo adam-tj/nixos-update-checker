@@ -20,7 +20,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-// Pure helpers (no GNOME imports) so they can be unit-tested with node.
+// Pure helpers with no GNOME imports, shared by extension.js and prefs.js.
 
 /**
  * Read the top-level inputs of a flake.lock.
@@ -211,76 +211,4 @@ export function withinWindow(nowMinutes, from, to) {
 
 export function splitList(str) {
     return (str ?? '').split(',').map(s => s.trim()).filter(Boolean);
-}
-
-// ---------------------------------------------------------------------------
-// Ordering
-// ---------------------------------------------------------------------------
-
-const STATUS_RANK = {behind: 0, error: 1, current: 2, unchecked: 3, ignored: 4};
-
-/**
- * Sort rows for display. The input that built the running system always comes
- * first, and rows from a second flake stay grouped after the first.
- */
-export function sortRows(rows, order) {
-    const keyed = rows.map((r, i) => ({r, i}));
-    keyed.sort((a, b) => {
-        const fa = a.r.flakeIndex ?? 0, fb = b.r.flakeIndex ?? 0;
-        if (fa !== fb)
-            return fa - fb;
-        if (!!a.r.isSystem !== !!b.r.isSystem)
-            return a.r.isSystem ? -1 : 1;
-        if (order === 'behind') {
-            const sa = STATUS_RANK[a.r.status] ?? 9, sb = STATUS_RANK[b.r.status] ?? 9;
-            if (sa !== sb)
-                return sa - sb;
-        } else if (order === 'age') {
-            const da = a.r.days ?? -1, db = b.r.days ?? -1;
-            if (da !== db)
-                return db - da;   // oldest first
-        }
-        return a.i - b.i;         // otherwise keep flake.lock order
-    });
-    return keyed.map(k => k.r);
-}
-
-// ---------------------------------------------------------------------------
-// Failure backoff
-// ---------------------------------------------------------------------------
-
-/** Seconds to wait after `count` consecutive failures, capped at ~1 day. */
-export function backoffSeconds(count, intervalSeconds) {
-    const cycles = Math.min(2 ** Math.max(0, count - 1), 12);
-    return Math.min(cycles * intervalSeconds, 86400);
-}
-
-/** Should this input be skipped right now? */
-export function shouldSkip(entry, nowSeconds) {
-    return !!entry && entry.nextAttempt > nowSeconds;
-}
-
-// ---------------------------------------------------------------------------
-// Misc
-// ---------------------------------------------------------------------------
-
-/** Fill {input} (and {name}) in the user's update-command template. */
-export function renderCommand(template, name) {
-    const t = (template ?? '').trim() || 'nix flake update {input}';
-    return t.replace(/\{input\}|\{name\}/g, name);
-}
-
-/**
- * Derive the stable channel name from `nixos-version` output.
- * "26.11.20261023.3ec6363 (Zokor)" -> "nixos-26.11"
- */
-export function deriveStableChannel(version) {
-    const m = (version ?? '').match(/^(\d{2})\.(\d{2})/);
-    return m ? `nixos-${m[1]}.${m[2]}` : null;
-}
-
-/** Channels worth trying when auto-detecting, most likely first. */
-export function channelCandidates(version) {
-    const stable = deriveStableChannel(version);
-    return stable ? ['nixos-unstable', stable] : ['nixos-unstable'];
 }
