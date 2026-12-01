@@ -14,7 +14,7 @@ configuration, and never changes your `flake.lock`.
 | ✓ | Everything is up to date |
 | ⬆ red | Your system is behind its channel |
 | ⬆ amber | The system is current, but one or more flake inputs are behind |
-| ⏻  purple | A reboot is needed: the booted kernel is older than the current system |
+| ⏻  purple | A reboot is needed: the kernel changed since boot, or a newer generation is waiting to boot |
 | ? | The last check failed — the menu says why |
 
 Only one state can show at a time, so they have a priority order: **system →
@@ -27,7 +27,10 @@ revision, the flake input list, and a "Check now" action.
 ## What it checks
 
 **The system.** Runs `nixos-version --hash` and compares the result with
-`https://channels.nixos.org/<channel>/git-revision`.
+`https://channels.nixos.org/<channel>/git-revision`. If you have built a
+newer generation that isn't running yet (for example with `nixos-rebuild
+boot`), that generation is what gets compared, so the menu says "reboot to
+apply" instead of "update available".
 
 The channel is worked out for you. `nixos-version` reports the release a system
 belongs to, and on unstable that is the *next* release, which has no channel
@@ -43,14 +46,18 @@ caching, which is subject to GitHub's 60-requests-per-hour anonymous limit.
 
 Inputs pinned to a fixed revision can't be behind, so they are skipped.
 
-**Reboots** (on by default). Compares the kernel, initrd and module set of
-`/run/booted-system` against `/run/current-system`. A plain `nixos-rebuild
-switch` applies most changes live, so only a changed kernel actually calls for
-a reboot — the extension doesn't nag you after every rebuild.
+**Reboots** (on by default). A reboot is flagged in two cases:
+
+- The kernel, initrd or module set of `/run/current-system` differs from
+  `/run/booted-system`. A plain `nixos-rebuild switch` applies most changes
+  live, so only a changed kernel counts — the extension doesn't nag you after
+  every rebuild.
+- A newer generation has been built but not activated, as after
+  `nixos-rebuild boot`.
 
 ## Requirements
 
-- GNOME Shell 50
+- GNOME Shell 50 or 51
 - `git` for flake input checking (optional; a GitHub-only fallback exists)
 - NixOS
 
@@ -122,7 +129,8 @@ and is usually the better tool.
 
 A check runs about ten seconds after login, then every 120 minutes by default,
 and again whenever the network comes back (which also covers waking from
-suspend). "Check now" in the menu is always available.
+suspend). It also re-checks a few seconds after a `nixos-rebuild switch` or
+`boot` finishes. "Check now" in the menu is always available.
 
 The last result is cached in
 `~/.cache/nixos-update-checker/last-result.json`, so the menu is useful
