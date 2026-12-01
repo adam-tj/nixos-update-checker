@@ -38,6 +38,10 @@ import {
 
 const GIT_TIMEOUT_SECONDS = 20;
 
+// The newest built generation: what the next boot will use. `nixos-rebuild
+// boot` moves this without touching /run/current-system.
+const PENDING_NIXOS_VERSION = '/nix/var/nix/profiles/system/sw/bin/nixos-version';
+
 const ICON_NAMES = ['current', 'outdated', 'unknown', 'checking', 'reboot'];
 
 // '#ff5555', '#f55', or the 'rgb(255,85,85)' / 'rgba(...)' form the colour
@@ -230,15 +234,17 @@ class Indicator extends PanelMenu.Button {
         this._status = new PopupMenu.PopupMenuItem('Checking…', {reactive: false});
         this._local = new PopupMenu.PopupMenuItem('', {reactive: false});
         this._remote = new PopupMenu.PopupMenuItem('', {reactive: false});
+        this._pending = new PopupMenu.PopupMenuItem('', {reactive: false});
+        this._pending.visible = false;
         this._checked = new PopupMenu.PopupMenuItem('', {reactive: false});
         this._reboot = new PopupMenu.PopupMenuItem('', {reactive: false});
         this._reboot.visible = false;
-        for (const i of [this._status, this._local, this._remote, this._reboot])
+        for (const i of [this._status, this._local, this._remote, this._pending, this._reboot])
             this.menu.addMenuItem(i);
 
         // Supporting detail, dimmed so the eye lands on the status line.
         // Opacity rather than a colour keeps it right in light and dark themes.
-        for (const i of [this._local, this._remote])
+        for (const i of [this._local, this._remote, this._pending])
             i.label.opacity = 150;
 
         // Footer styling, matching the version line below it.
@@ -306,6 +312,7 @@ class Indicator extends PanelMenu.Button {
         ];
 
         this._watchNetwork();
+        this._watchGenerations();
         this._schedule();
 
         // Show what we knew last time, so the menu is useful before the first
@@ -511,10 +518,16 @@ class Indicator extends PanelMenu.Button {
     }
 
     async _checkSystem() {
-        const [localHash, version] = await Promise.all([
+        const [localHash, version, pendingRaw] = await Promise.all([
             run(['nixos-version', '--hash']),
             run(['nixos-version']),
+            // Optional: absent on unusual layouts, in which case we fall back
+            // to judging by the running system alone, as before.
+            GLib.file_test(PENDING_NIXOS_VERSION, GLib.FileTest.EXISTS)
+                ? run([PENDING_NIXOS_VERSION, '--hash']).catch(() => null)
+                : Promise.resolve(null),
         ]);
+        const pendingHash = /^[0-9a-f]{40}$/.test(pendingRaw ?? '') ? pendingRaw : null;
         if (!/^[0-9a-f]{40}$/.test(localHash))
             throw new Error('nixos-version --hash gave no revision (see README)');
 
@@ -534,9 +547,14 @@ class Indicator extends PanelMenu.Button {
         if (!/^[0-9a-f]{40}$/.test(remoteHash))
             throw new Error('Unexpected response from channels.nixos.org');
 
+        // Judge "behind" by the newest *built* generation, so a completed
+        // `nixos-rebuild boot` stops asking you to update and asks you to
+        // reboot instead.
+        const newest = pendingHash ?? localHash;
         return {
-            channel, detected, version, localHash, remoteHash, publishedAt,
-            upToDate: localHash === remoteHash,
+            channel, detected, version, localHash, remoteHash, publishedAt, pendingHash,
+            pendingDiffers: !!pendingHash && pendingHash !== localHash,
+            upToDate: newest === remoteHash,
         };
     }
 
@@ -546,7 +564,7 @@ class Indicator extends PanelMenu.Button {
      * no flake is configured at all. Each group fails independently, so a
      * broken second flake can't hide the first one's results.
      */
-    async _checkInputs(localHash) {
+    async _checkInputs(systemHashes = []) {
         if (!this._settings.get_boolean('flake-enabled'))
             return null;
 
@@ -563,7 +581,7 @@ class Indicator extends PanelMenu.Button {
             const path = lockPathFor(setting);
             const label = labelled ? flakeLabel(path) : null;
             try {
-                const rows = await this._rowsFor(path, localHash);
+                const rows = await this._rowsFor(path, systemHashes);
                 rows.forEach(r => {
                     r.source = label;
                 });
@@ -574,7 +592,7 @@ class Indicator extends PanelMenu.Button {
         }));
     }
 
-    async _rowsFor(path, localHash) {
+    async _rowsFor(path, systemHashes) {
         let text;
         try {
             text = await readFile(path);
@@ -597,7 +615,7 @@ class Indicator extends PanelMenu.Button {
                 name: input.name,
                 age: formatAgo(ageDays(input.lastModified, now)),
                 lastModified: input.lastModified,
-                isSystem: !!localHash && input.rev === localHash,
+                isSystem: systemHashes.includes(input.rev),
                 status: 'current',
                 detail: input.ref ?? 'default branch',
                 url: null,
@@ -677,7 +695,7 @@ class Indicator extends PanelMenu.Button {
             sysErr = e;
         }
         try {
-            rows = await this._checkInputs(sys?.localHash);
+            rows = await this._checkInputs([sys?.localHash, sys?.pendingHash].filter(Boolean));
         } catch (e) {
             rowsErr = e;
         }
@@ -690,7 +708,7 @@ class Indicator extends PanelMenu.Button {
         }
 
         this._lastResult = {sys, sysErr, rows, rowsErr};
-        this._updateReboot();
+        this._updateReboot(sys);
         try {
             // If the check got nowhere, a remembered result beats a blank menu.
             const cached = sysErr ? this._loadCache() : null;
@@ -731,7 +749,9 @@ class Indicator extends PanelMenu.Button {
             overall = 'outdated';
             systemText = `Update available${this._publishedNote(sys)}`;
         } else if (sys) {
-            systemText = `System up to date with ${sys.channel}`;
+            systemText = sys.pendingDiffers
+                ? 'Update installed — reboot to apply'
+                : `System up to date with ${sys.channel}`;
             overall = 'current';
         } else {
             systemText = `Could not check system: ${sysErr.message}`;
@@ -744,7 +764,8 @@ class Indicator extends PanelMenu.Button {
         // Lowest priority: only when nothing is behind.
         if (overall === 'current' && this._rebootNeeded) {
             overall = 'reboot';
-            systemText += '; reboot needed';
+            if (!sys?.pendingDiffers)       // already said so above
+                systemText += '; reboot needed';
         }
         if (cached?.note)
             systemText += ` · ${cached.note}`;
@@ -756,6 +777,9 @@ class Indicator extends PanelMenu.Button {
         this._status.visible = !hideLines || overall === 'unknown';
         this._local.visible = !hideLines && !!sys;
         this._remote.visible = !hideLines && !!sys;
+        this._pending.visible = !hideLines && !!sys?.pendingDiffers;
+        if (sys?.pendingDiffers)
+            this._pending.label.text = `Pending after reboot: ${sys.pendingHash.slice(0, 7)}`;
         this._overall = overall;
         this._icon.gicon = this._icons[overall === 'inputs' ? 'outdated' : overall];
         this._applyStyle();
@@ -880,13 +904,13 @@ class Indicator extends PanelMenu.Button {
             })) ?? null,
         })) ?? null;
 
-        this._updateReboot();
+        this._updateReboot(cached.sys);
         this._render(cached.sys, null, groups, null, {note});
         this._checked.label.text = `Last checked: ${formatStamp(cached.savedAt)}`;
     }
 
     // Local and instant: no network, no flake.lock.
-    _updateReboot() {
+    _updateReboot(sys = this._lastResult?.sys) {
         if (this._destroyed)
             return;
         if (!this._settings.get_boolean('check-reboot')) {
@@ -895,9 +919,48 @@ class Indicator extends PanelMenu.Button {
             return;
         }
         const st = rebootStatus();
-        this._rebootNeeded = !!st?.kernelChanged;
-        this._reboot.label.text = '⚠ Reboot needed — kernel changed since boot';
+        const waiting = !!sys?.pendingDiffers;
+        this._rebootNeeded = waiting || !!st?.kernelChanged;
+        this._reboot.label.text = waiting
+            ? '⚠ Reboot needed — a newer generation is waiting'
+            : '⚠ Reboot needed — kernel changed since boot';
         this._reboot.visible = this._rebootNeeded;
+    }
+
+    /**
+     * React the moment the system changes: `switch` repoints
+     * /run/current-system, `boot` repoints /nix/var/nix/profiles/system.
+     * Both are replaced rather than edited, so watch the directories and
+     * filter by name. Costs nothing between rebuilds.
+     */
+    _watchGenerations() {
+        this._genMonitors = [];
+        const watch = (dir, name) => {
+            try {
+                const monitor = Gio.File.new_for_path(dir)
+                    .monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, null);
+                monitor.connect('changed', (_m, file, other) => {
+                    if (file?.get_basename() === name || other?.get_basename() === name)
+                        this._generationChanged();
+                });
+                this._genMonitors.push(monitor);
+            } catch (e) {
+                console.warn(`nixos-update-checker: cannot watch ${dir}: ${e}`);
+            }
+        };
+        watch('/run', 'current-system');
+        watch('/nix/var/nix/profiles', 'system');
+    }
+
+    // A rebuild touches several things at once; wait for it to settle.
+    _generationChanged() {
+        if (this._genDebounceId)
+            GLib.source_remove(this._genDebounceId);
+        this._genDebounceId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 3, () => {
+            this._genDebounceId = 0;
+            this._checkSafely();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _inQuietHours() {
@@ -1037,7 +1100,8 @@ class Indicator extends PanelMenu.Button {
         // probably moved on without a rebuild. Identify by revision, since the
         // input that builds the system may have any name.
         const allRows = groups.flatMap(g => g.rows ?? []);
-        if (sys && allRows.length && !allRows.some(r => r.rev === sys.localHash)) {
+        const systemRevs = [sys?.localHash, sys?.pendingHash].filter(Boolean);
+        if (sys && allRows.length && !allRows.some(r => systemRevs.includes(r.rev))) {
             add(`⚠ No input matches the running system (${sys.localHash.slice(0, 7)}) — lock updated without a rebuild?`);
         }
     }
@@ -1104,6 +1168,10 @@ class Indicator extends PanelMenu.Button {
 
     destroy() {
         this._destroyed = true;
+        if (this._genDebounceId)
+            GLib.source_remove(this._genDebounceId);
+        this._genMonitors?.forEach(m => m.cancel());
+        this._genMonitors = null;
         if (this._timerId)
             GLib.source_remove(this._timerId);
         if (this._startupId)
