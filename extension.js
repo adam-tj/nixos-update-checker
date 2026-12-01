@@ -234,6 +234,32 @@ function asGroups(value) {
     return value;
 }
 
+/**
+ * Where an input's check failed this time, keep its earlier result, marked
+ * stale, as long as the lock still pins the same revision. Without this,
+ * going offline would turn every input into an error.
+ */
+function keepEarlierResults(groups, earlierGroups) {
+    if (!groups)
+        return groups;
+    const earlier = new Map((asGroups(earlierGroups) ?? [])
+        .flatMap(g => g.rows ?? [])
+        .map(r => [rowKey(r), r]));
+
+    return groups.map(g => ({
+        ...g,
+        rows: g.rows?.map(r => {
+            const prev = earlier.get(rowKey(r));
+            if (r.status !== 'error' || !prev || prev.rev !== r.rev ||
+                !['current', 'behind'].includes(prev.status))
+                return r;
+            // Age and the system marker come from this check; the verdict
+            // is the earlier one.
+            return {...prev, age: r.age, isSystem: r.isSystem, stale: true};
+        }) ?? null,
+    }));
+}
+
 const Indicator = GObject.registerClass(
 class Indicator extends PanelMenu.Button {
     _init(ext) {
@@ -577,31 +603,40 @@ class Indicator extends PanelMenu.Button {
         if (!/^[0-9a-f]{40}$/.test(localHash))
             throw new Error('nixos-version --hash gave no revision (see README)');
 
-        const override = this._settings.get_string('channel').trim();
-        const channel = override || await this._detectChannel(version);
-        const detected = !override;
-
-        let remoteHash, publishedAt;
+        // From here on the local revisions are known even if the channel
+        // can't be reached. They are attached to any error, so the input
+        // check can still tell which input built the system.
         try {
-            // The channel's Last-Modified header is when this revision became
-            // available, which is the age that matters, not the install's.
-            ({text: remoteHash, modified: publishedAt} = await this._fetchText(
-                `https://channels.nixos.org/${channel}/git-revision`, null, true));
-        } catch (e) {
-            throw new Error(e.status === 404 ? `channel "${channel}" not found` : e.message);
-        }
-        if (!/^[0-9a-f]{40}$/.test(remoteHash))
-            throw new Error('Unexpected response from channels.nixos.org');
+            const override = this._settings.get_string('channel').trim();
+            const channel = override || await this._detectChannel(version);
+            const detected = !override;
 
-        // Judge "behind" by the newest *built* generation, so a completed
-        // `nixos-rebuild boot` stops asking you to update and asks you to
-        // reboot instead.
-        const newest = pendingHash ?? localHash;
-        return {
-            channel, detected, version, localHash, remoteHash, publishedAt, pendingHash,
-            pendingDiffers: !!pendingHash && pendingHash !== localHash,
-            upToDate: newest === remoteHash,
-        };
+            let remoteHash, publishedAt;
+            try {
+                // The channel's Last-Modified header is when this revision became
+                // available, which is the age that matters, not the install's.
+                ({text: remoteHash, modified: publishedAt} = await this._fetchText(
+                    `https://channels.nixos.org/${channel}/git-revision`, null, true));
+            } catch (e) {
+                throw new Error(e.status === 404 ? `channel "${channel}" not found` : e.message);
+            }
+            if (!/^[0-9a-f]{40}$/.test(remoteHash))
+                throw new Error('Unexpected response from channels.nixos.org');
+
+            // Judge "behind" by the newest *built* generation, so a completed
+            // `nixos-rebuild boot` stops asking you to update and asks you to
+            // reboot instead.
+            const newest = pendingHash ?? localHash;
+            return {
+                channel, detected, version, localHash, remoteHash, publishedAt, pendingHash,
+                pendingDiffers: !!pendingHash && pendingHash !== localHash,
+                upToDate: newest === remoteHash,
+            };
+        } catch (e) {
+            e.localHash = localHash;
+            e.pendingHash = pendingHash;
+            throw e;
+        }
     }
 
     // ---- flake input check (flake.lock vs GitHub) -------------------------
@@ -740,8 +775,11 @@ class Indicator extends PanelMenu.Button {
         } catch (e) {
             sysErr = e;
         }
+        // A failed system check still knows the local revisions (see
+        // _checkSystem), so the input that built the system is still marked.
+        const known = sys ?? sysErr ?? {};
         try {
-            rows = await this._checkInputs([sys?.localHash, sys?.pendingHash].filter(Boolean));
+            rows = await this._checkInputs([known.localHash, known.pendingHash].filter(Boolean));
         } catch (e) {
             rowsErr = e;
         }
@@ -753,16 +791,17 @@ class Indicator extends PanelMenu.Button {
             return;
         }
 
-        this._lastResult = {sys, sysErr, rows, rowsErr};
-        this._updateReboot(sys);
         try {
-            // If the check got nowhere, a remembered result beats a blank menu.
+            // If the system check failed, a remembered system result beats a
+            // blank one; the inputs checked just now are still shown.
             const cached = sysErr ? this._loadCache() : null;
             if (cached?.sys) {
-                this._renderCached(cached, `offline — ${sysErr.message}`);
+                this._showWithCachedSystem(cached, sysErr, rows, rowsErr);
                 return;
             }
 
+            this._lastResult = {sys, sysErr, rows, rowsErr, note: null};
+            this._updateReboot(sys);
             this._render(sys, sysErr, rows, rowsErr);
             this._saveCache(sys, rows);
             const now = GLib.DateTime.new_now_local().format('%H:%M');
@@ -772,7 +811,12 @@ class Indicator extends PanelMenu.Button {
         }
     }
 
-    _render(sys, sysErr, groupsIn, rowsErr, cached = null) {
+    /**
+     * Draw a result. `opts.note` is appended to the status line; `opts.quiet`
+     * means the result is not news (restored from cache, or redrawn after a
+     * setting changed), so nothing is announced.
+     */
+    _render(sys, sysErr, groupsIn, rowsErr, opts = {}) {
         if (this._destroyed)
             return;
         const groups = asGroups(groupsIn);
@@ -813,8 +857,8 @@ class Indicator extends PanelMenu.Button {
             if (!sys?.pendingDiffers)       // already said so above
                 systemText += '; reboot needed';
         }
-        if (cached?.note)
-            systemText += ` · ${cached.note}`;
+        if (opts.note)
+            systemText += ` · ${opts.note}`;
         this._status.label.text = systemText;
 
         // One switch hides the whole system block. The status line survives a
@@ -832,9 +876,9 @@ class Indicator extends PanelMenu.Button {
 
         this._renderInputs(groups, rowsErr, sys);
 
-        // Notifications (only on a change, not at every check). Restoring a
-        // cached result is not news: seed the state so a fresh check that
-        // confirms it stays quiet too.
+        // Notifications (only on a change, not at every check). A quiet
+        // render is not news: seed the state so a fresh check that confirms
+        // it stays quiet too.
         const key = behind.map(rowKey).sort().join(',');
         const behindNames = behind.map(rowKey);
 
@@ -846,8 +890,8 @@ class Indicator extends PanelMenu.Button {
                 this._notified.delete(rowKey(r));
         }
 
-        if (cached) {
-            // Already announced in an earlier session; don't repeat at login.
+        if (opts.quiet) {
+            // Already announced earlier; don't repeat it.
             behindNames.forEach(n => this._notified.add(n));
         } else if (this._settings.get_boolean('notify')) {
             if (!this._inQuietHours())
@@ -950,9 +994,27 @@ class Indicator extends PanelMenu.Button {
             })) ?? null,
         })) ?? null;
 
+        this._lastResult = {sys: cached.sys, sysErr: null, rows: groups, rowsErr: null, note};
         this._updateReboot(cached.sys);
-        this._render(cached.sys, null, groups, null, {note});
+        this._render(cached.sys, null, groups, null, {note, quiet: true});
         this._checked.label.text = `Last checked: ${formatStamp(cached.savedAt)}`;
+    }
+
+    /**
+     * The system check failed but an earlier result exists. Show that system
+     * result, marked as not rechecked, with the inputs from this check. This
+     * is a real check of the inputs, so newly behind ones are still announced.
+     * Nothing is cached: the system part is not new.
+     */
+    _showWithCachedSystem(cached, sysErr, groups, rowsErr) {
+        const note = `not rechecked since ${formatStamp(cached.savedAt)}: ${sysErr.message}`;
+        const rows = keepEarlierResults(groups, cached.rows);
+
+        this._lastResult = {sys: cached.sys, sysErr: null, rows, rowsErr, note};
+        this._updateReboot(cached.sys);
+        this._render(cached.sys, null, rows, rowsErr, {note});
+        const now = GLib.DateTime.new_now_local().format('%H:%M');
+        this._checked.label.text = `Last checked: ${now}`;
     }
 
     // Local and instant: no network, no flake.lock.
@@ -1044,7 +1106,7 @@ class Indicator extends PanelMenu.Button {
     _rerenderAll() {
         const last = this._lastResult;
         if (last)
-            this._render(last.sys, last.sysErr, last.rows, last.rowsErr, {note: null});
+            this._render(last.sys, last.sysErr, last.rows, last.rowsErr, {note: last.note, quiet: true});
     }
 
     _rerenderInputs() {
@@ -1127,7 +1189,7 @@ class Indicator extends PanelMenu.Button {
                     add(`✓ ${r.name}${tag}  (upstream last changed ${r.age})${r.stale ? '  · cached' : ''}`);
                     break;
                 case 'behind':
-                    add(`⬆ ${r.name}${tag}  behind ${r.detail} — locked ${r.age}${r.url ? ' (open diff)' : ''}`, r.url);
+                    add(`⬆ ${r.name}${tag}  behind ${r.detail} — locked ${r.age}${r.url ? ' (open diff)' : ''}${r.stale ? '  · cached' : ''}`, r.url);
                     break;
                 case 'error':
                     add(`? ${r.name}${tag}  ${r.detail}`);
