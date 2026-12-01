@@ -28,6 +28,7 @@ import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
@@ -47,6 +48,34 @@ const ICON_NAMES = ['current', 'outdated', 'unknown', 'checking', 'reboot'];
 // '#ff5555', '#f55', or the 'rgb(255,85,85)' / 'rgba(...)' form the colour
 // picker stores. Nothing else gets near an SVG file.
 const SAFE_COLOR = /^(#[0-9a-f]{3,8}|rgba?\(\s*[\d.]+%?\s*,\s*[\d.]+%?\s*,\s*[\d.]+%?\s*(,\s*[\d.]+\s*)?\))$/i;
+
+/*
+ * Our own notification source, so notifications carry the extension's name
+ * and stay in the list under the clock until dismissed. Main.notify() marks
+ * them transient, which deletes them as soon as the 4-second banner hides.
+ *
+ * Kept at module level and deliberately not destroyed in disable(): the shell
+ * disables extensions while the screen is locked, and destroying the source
+ * then would wipe the notifications exactly while you are away. The shell
+ * destroys the source itself once its last notification is dismissed.
+ */
+let notificationSource = null;
+
+function sendNotification(icon, title, body) {
+    if (!notificationSource) {
+        notificationSource = new MessageTray.Source({title: 'NixOS Update Checker', icon});
+        notificationSource.connect('destroy', () => {
+            notificationSource = null;
+        });
+        Main.messageTray.add(notificationSource);
+    }
+    const notification = new MessageTray.Notification({
+        source: notificationSource,
+        title,
+        body,
+    });
+    notificationSource.addNotification(notification);
+}
 
 // Run a command and return trimmed stdout.
 function run(argv) {
@@ -977,7 +1006,7 @@ class Indicator extends PanelMenu.Button {
     /** Hold rather than drop: a held notice is delivered once quiet time ends. */
     _notify(title, body) {
         if (!this._inQuietHours()) {
-            Main.notify(title, body);
+            sendNotification(this._icons.outdated, title, body);
             return;
         }
         const key = `${title}\n${body}`;
@@ -991,7 +1020,7 @@ class Indicator extends PanelMenu.Button {
         const held = this._held;
         this._held = [];
         for (const h of held)
-            Main.notify(h.title, h.body);
+            sendNotification(this._icons.outdated, h.title, h.body);
     }
 
     /** Redraw from the last result, without re-notifying. */
